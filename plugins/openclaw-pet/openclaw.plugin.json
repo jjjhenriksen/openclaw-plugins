@@ -1,0 +1,93 @@
+{
+  "id": "openclaw-pet",
+  "name": "OpenClaw Pet",
+  "description": "A privacy-preserving desktop pet that reflects OpenClaw activity.",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "assetDir": { "type": "string", "description": "Absolute path containing pet.json and spritesheet.webp." },
+      "creature": { "type": "string", "enum": ["lobster", "crab", "snail", "duck", "jellyfish"], "description": "Built-in OpenClaw creature art. Use this instead of assetDir for a local creature pet." },
+      "lobster": {
+        "type": "object", "additionalProperties": false,
+        "description": "Optional lobster look settings. Flavor selects one of the 42 OpenClaw palette variants; other fields customize its traits.",
+        "properties": {
+          "flavor": { "type": "string", "enum": ["crimson", "blue", "gold", "lumen", "magma", "oilslick", "aurora", "nebula", "banana", "mood", "bee", "rubberduck", "watermelon", "clawtron", "selene", "geode", "ghost", "glass", "split", "sourdough", "zombie", "plush", "balloon", "cryptid", "flatpack", "tinfoil", "actual", "cottoncandy", "disco", "chimera", "pixel", "blueprint", "phosphor", "ascii", "portal", "notexture", "loading", "eclipse", "heisenbug", "invisible", "retro", "goldenretro"], "default": "crimson" },
+          "personality": { "type": "string", "enum": ["sleepy", "zoomy", "friendly", "showoff"], "default": "friendly" },
+          "antennae": { "type": "string", "enum": ["perky", "droopy"], "default": "perky" },
+          "build": { "type": "string", "enum": ["round", "squat", "slender"], "default": "round" },
+          "clawSize": { "type": "string", "enum": ["dainty", "regular", "mighty"], "default": "regular" },
+          "accessory": { "type": "string", "enum": ["none", "crown", "sprout", "patch", "santa", "pumpkin", "party", "barnacle", "monocle"], "default": "none" },
+          "tailFan": { "type": "boolean", "default": true },
+          "freckles": { "type": "boolean", "default": false }
+        }
+      },
+      "sources": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "description": "Pets rendered by this display host. Omit gateway for a local source; remote sources are pulled from the remote pet bridge.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,32}$" },
+            "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "assetDir": { "type": "string", "description": "Display-host-local path containing this pet's assets. Falls back to top-level assetDir and is never sent over the bridge." },
+            "creature": { "type": "string", "enum": ["lobster", "crab", "snail", "duck", "jellyfish"], "description": "Built-in OpenClaw creature art for this display source." },
+            "lobster": { "$ref": "#/properties/lobster" },
+            "size": { "type": "integer", "minimum": 96, "maximum": 768, "description": "Optional startup size for this source on the display host." },
+            "gateway": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": { "type": "string", "pattern": "^https?://", "description": "Remote OpenClaw Pet bridge snapshot URL." },
+                "tokenEnv": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Display-host environment variable containing the remote Gateway token." },
+                "pollIntervalMs": { "type": "integer", "minimum": 250, "maximum": 60000, "default": 1000 },
+                "timeoutMs": { "type": "integer", "minimum": 250, "maximum": 30000, "default": 5000 }
+              },
+              "required": ["url"],
+              "allOf": [
+                {
+                  "if": { "required": ["tokenEnv"] },
+                  "then": {
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "anyOf": [
+                          { "pattern": "^https://" },
+                          { "pattern": "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])($|:|/)" }
+                        ],
+                        "description": "Token-authenticated bridges must use HTTPS, except loopback HTTP for local development or SSH tunnels."
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": ["id"]
+        }
+      },
+      "enabled": { "type": "boolean", "default": true },
+      "idleDelayMs": { "type": "integer", "minimum": 250, "default": 2500 },
+      "scope": { "type": "string", "enum": ["global"], "default": "global" },
+      "overlay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean", "default": true },
+          "size": { "type": "integer", "minimum": 96, "maximum": 768, "default": 224 },
+          "corner": { "type": "string", "enum": ["bottom-right", "bottom-left", "top-right", "top-left"], "default": "bottom-right" },
+          "showStatus": { "type": "boolean", "default": true, "description": "Show the status and activity panel beside each pet." },
+          "clickThrough": { "type": "boolean", "default": false, "description": "Pass pointer input through the pet. Click-through pets cannot be dragged." }
+        }
+      }
+    }
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {}
+}
