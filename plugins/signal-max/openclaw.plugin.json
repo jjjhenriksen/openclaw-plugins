@@ -1,0 +1,23 @@
+{
+  "id": "signal-max",
+  "name": "Signal Max",
+  "description": "Reviewable prompt shortcuts for Control UI.",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": []
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/1403eadf88212e86295534798be4833b4e4be0a2eb08ac571785797ccb06a00f/index.js",
+    "styles": [
+      "dist/control-ui/1403eadf88212e86295534798be4833b4e4be0a2eb08ac571785797ccb06a00f/index.css"
+    ]
+  }
+}

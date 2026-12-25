@@ -3,6 +3,8 @@
 Independent OpenClaw packages maintained in one repository. Each plugin keeps its own manifest, package metadata, and release lifecycle.
 
 - [Experiment Rooms](plugins/experiment-rooms): linked session forks, checkpoints, and reviewed promotion.
+- [Signal Max](plugins/signal-max): editable prompt shortcuts with composer preview.
+
 - [OpenClaw Pet](plugins/openclaw-pet): desktop pet overlay for OpenClaw.
 
 The [themes collection](https://github.com/jjjhenriksen/openclaw-themes) stays in its own repository. Iron Bird is not part of this repository.
