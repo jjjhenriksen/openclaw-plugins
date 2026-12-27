@@ -68,6 +68,10 @@ export function mount(container,{host,signal},panelSession=null) {
     const d=el('details',null,parent);
     const title=row.text ?? row.subject ?? row.tool ?? (row.kind==='github-pr'?row.repository+' #'+row.number:row.kind);
     el('summary',(row.actor?.id?row.actor.id+' · ':'')+row.kind+' · '+title.slice(0,100),d);
+    if(row.kind==='external') {
+      const link=el('a','Open GitHub receipt',d);
+      link.href=row.url; link.target='_blank'; link.rel='noopener noreferrer';
+    }
     el('pre',JSON.stringify(row,null,2),d);
   }
   async function refresh() {
