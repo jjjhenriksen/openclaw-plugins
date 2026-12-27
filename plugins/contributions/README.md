@@ -79,3 +79,15 @@ The native UI is the primary workflow. The Iron Bird adapter is not included.
 
 `npm test` exercises a real temporary Git worktree and the SQLite ledger.
 `openclaw plugins validate --root "$PWD" --entry index.mjs` validates metadata.
+
+## Optional evidence feeds (v1)
+
+Set `evidenceFeeds` to up to eight absolute, operator-trusted file paths.
+Each JSON object declares `version: 1`, `provider`, lowercase GitHub
+`repository`, PR `number`, source `head` SHA, ISO `fetchedAt`, and a
+`records` array (up to 150 entries: `kind` of review/check, numeric `key`,
+`status`, and optional `label`). A feed must be no older than 24 hours and
+match a reconciled PR with at least one matching session commit. Receipts
+appear as source links and are not sent to the model. The feed is not a
+signed attestation; configure only paths writable by trusted operators or
+adapters. No Iron Bird package is required.
