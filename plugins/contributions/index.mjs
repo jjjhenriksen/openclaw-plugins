@@ -1,3 +1,4 @@
+import { externalEvidence } from './external-evidence.mjs';
 import { reconcilePullRequest } from './github.mjs';
 import { summarizeEvidence } from './summary.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
@@ -65,12 +66,16 @@ export default definePluginEntry({
       await withLedger(db=>db.updatePullRequest(session,result));
       return result;
     }
+    async function inspect(session) {
+      const rows=await withLedger(db=>db.evidence(session));
+      return {evidence:[...rows,...await externalEvidence(config.evidenceFeeds,rows)]};
+    }
     const operations = {
       overview: async ({session})=>{
         const sessions=session===undefined?[...bindings.keys()]:bindings.has(session)?[session]:[];
         return {sessions,modelReview:config.allowModelReview===true};
       },
-      inspect: async ({session})=>withLedger(db=>({evidence:db.evidence(session)})),
+      inspect: ({session})=>inspect(session),
       summarize: async ({session,question},assertCurrent)=>{
         if (config.allowModelReview!==true) throw Error('Model summaries are disabled in plugin settings.');
         const complete=api.runtime.llm?.complete;
