@@ -1,0 +1,61 @@
+{
+  "id": "contributions",
+  "name": "Contributions",
+  "description": "Review evidence-backed contributions from opted-in sessions and Git worktrees.",
+  "cliCommands": [
+    "contributions"
+  ],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "database": {
+        "type": "string",
+        "minLength": 1
+      },
+      "allowModelReview": {
+        "type": "boolean"
+      },
+      "bindings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sessionKey",
+            "repository",
+            "branch",
+            "base"
+          ],
+          "properties": {
+            "sessionKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^openclaw/[a-z0-9][a-z0-9-]*$"
+            },
+            "base": {
+              "type": "string",
+              "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+            }
+          }
+        }
+      }
+    }
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/index.js",
+    "styles": [
+      "dist/control-ui/styles.css"
+    ]
+  }
+}
