@@ -4,6 +4,8 @@ Independent OpenClaw packages maintained in one repository. Each plugin keeps it
 
 - [Experiment Rooms](plugins/experiment-rooms): linked session forks, checkpoints, and reviewed promotion.
 - [Signal Max](plugins/signal-max): editable prompt shortcuts with composer preview.
+- [Contributions](plugins/contributions): session-scoped evidence search and model summaries with Git and PR receipts.
+
 
 - [OpenClaw Pet](plugins/openclaw-pet): desktop pet overlay for OpenClaw.
 
