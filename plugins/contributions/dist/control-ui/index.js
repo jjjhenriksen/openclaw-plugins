@@ -17,10 +17,66 @@ export default {
   }
 };
 
+export function groupFindings(findings, evidence) {
+  const byId = new Map(evidence.map(row=>[row.id,row]));
+  const groups = new Map();
+  const seen = new Set();
+  const unassigned=[];
+  for (const finding of findings) {
+    const signature=JSON.stringify([finding.text.trim().toLowerCase(),[...new Set(finding.evidenceIds)].sort()]);
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    const row=byId.get(finding.humanEvidenceId), a=row?.actor;
+    if (!finding.evidenceIds.includes(finding.humanEvidenceId) || row?.kind!=='message' || a?.kind!=='human' || !a.id) {unassigned.push(finding);continue;}
+    const key = JSON.stringify([a.channel ?? null,a.account ?? null,a.id]);
+    const group = groups.get(key) ?? {label:a.id,findings:[]};
+    group.findings.push(finding);
+    groups.set(key,group);
+  }
+  const credited=[...groups.values()].sort((a,b)=>b.findings.length-a.findings.length || a.label.localeCompare(b.label));
+  return {credited,unassigned};
+}
+
+export function contributionShare(findings, evidence) {
+  const {credited,unassigned}=groupFindings(findings,evidence);
+  const entries=credited.map(({label,findings})=>({label,count:findings.length}));
+  const total=entries.reduce((sum,{count})=>sum+count,0);
+  // Largest remainder: the displayed integer percentages sum to exactly 100.
+  const shares = entries.map(e=>({...e,percent:Math.floor(e.count*100/total), remainder:e.count*100%total}));
+  let remaining = 100-shares.reduce((sum,e)=>sum+e.percent,0);
+  for (const share of [...shares].sort((a,b)=>b.remainder-a.remainder)) {
+    if (!remaining) break;
+    share.percent++;
+    remaining--;
+  }
+  return {total,unassigned:unassigned.length,shares:shares.map(({label,count,percent})=>({label,count,percent}))};
+}
+
+export function sessionChatPath(session, pathname) {
+  const match=/^agent:([a-z0-9_-]+):(.+)$/.exec(session);
+  const base=/^(.*)\/plugin\/?$/.exec(pathname) ?? /^(.*?)\/chat(?:\/.*)?$/.exec(pathname);
+  if (!match || !base) return null;
+  const [,agent,rest]=match;
+  const parts=rest.split(':');
+  if (parts.some(p=>!p || p==='.' || p==='..') || parts[0]==='catalog') return null;
+  const suffix=rest==='main' ? '' : '/' + (parts.length===1 ? '~key/' : '') + parts.map(encodeURIComponent).join('/');
+  return base[1]+'/chat/'+agent+suffix;
+}
+
+export function citationTarget(row, session, pathname) {
+  if (!row) return null;
+  if (row.kind==='github-pr' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row.repository) &&
+      !row.repository.split('/').some(p=>p==='.' || p==='..') && Number.isSafeInteger(row.number) && row.number>0)
+    return {href:'https://github.com/'+row.repository+'/pull/'+row.number,label:'Open GitHub pull request'};
+  if (!['message','tool','commit'].includes(row.kind)) return null;
+  const href=sessionChatPath(row.session ?? session,pathname);
+  return href ? {href,label:'Open session transcript (not an exact source jump)'} : null;
+}
+
 export function mount(container,{host,signal},panelSession=null) {
   const root=document.createElement('section');
   root.className='contributions-page';
-  let evidence=[], active='', model=false, busy=false;
+  let evidence=[], findings=null, active='', model=false, busy=false, projectMode=false, project=null;
   const el=(tag,text,parent=root)=>{
     const n=document.createElement(tag);
     if(text) n.textContent=text;
@@ -32,26 +88,55 @@ export function mount(container,{host,signal},panelSession=null) {
     return el(tag,null,l);
   };
   const request=(name,params={})=>host.request('contributions.'+name,params);
-  el('h1','Contributions');
-  el('p','What happened, who did it, and what the record supports.');
-  const select=field('Session','select',root);
-  select.parentElement.hidden=panelSession!==null;
   const status=el('p'); status.setAttribute('role','status');
   const main=el('section'); main.hidden=true;
-  el('h2','Ask this session',main);
-  const note=el('p',null,main);
-  const question=field('Question (optional)','textarea',main);
-  question.placeholder='What did people and agents contribute?'; question.maxLength=500; question.rows=2;
-  const summaries=el('section',null,main);
+  const scopeButton=el('button',null,main); scopeButton.type='button'; scopeButton.hidden=true;
+  const scopeStatus=el('p',null,main); scopeStatus.className='contributions-muted'; scopeStatus.hidden=true;
+  const findingsPanel=el('section',null,main);
+  const findingsHeading=el('div',null,findingsPanel); findingsHeading.className='contributions-heading';
+  el('h2','Model findings',findingsHeading);
+  const note=el('p',null,findingsPanel); note.className='contributions-muted';
+  const summaries=el('section',null,findingsPanel);
+  const chart = el('section',null,main);
+  main.insertBefore(chart,findingsPanel);
+  const colors = ['#5997f2','#e18d48','#55bd91','#be8df0','#e56e8e','#c7af51'];
+  function renderChart() {
+    chart.replaceChildren();
+    el('h2','Share of attributed contributions',chart);
+    if(!findings){el('p',model?'The chart uses the model findings below.':'Enable model review to see attribution.',chart);return;}
+    const {total,shares,unassigned}=contributionShare(findings,evidence);
+    if(!total){el('p','No contributions could be attributed to a single human.',chart);}
+    else el('p',total+(total===1?' attributed finding.':' attributed findings.')+
+      ' Agent work counts toward the person who requested it. Percentages count findings, not effort.',chart);
+    if(unassigned)el('p',unassigned+(unassigned===1?' finding was':' findings were')+' left unassigned and excluded from the percentages.',chart);
+    if(!total)return;
+    const layout=el('div',null,chart); layout.className='contributions-share';
+    const pie=el('div',null,layout); pie.className='contributions-pie';
+    pie.setAttribute('aria-hidden','true');
+    let end=0;
+    const stops=shares.map(({count},i)=>{
+      const start=end;
+      end+=count;
+      return colors[i%colors.length]+' '+start/total*100+'% '+end/total*100+'%';
+    });
+    pie.style.background=stops.length===1?colors[0]:'conic-gradient('+stops.join(', ')+')';
+    const legend=el('ul',null,layout);
+    for(const [i,{label,count,percent}] of shares.entries()){
+      const item=el('li',null,legend);
+      const swatch=el('span',null,item); swatch.className='contributions-swatch';
+      swatch.style.background=colors[i%colors.length]; swatch.setAttribute('aria-hidden','true');
+      el('span',label,item);
+      el('strong',percent+'% ('+count+')',item);
+    }
+  }
   const receipts=el('details',null,main);
   el('summary','Git and pull request',receipts);
   const repo=field('GitHub owner/repo','input',receipts);
   const number=field('PR number','input',receipts); number.inputMode='numeric';
-  const sources=el('section',null,main);
   function setBusy(value) {
     busy=value;
     root.querySelectorAll('button,input,textarea,select').forEach(n=>{n.disabled=value;});
-    ask.disabled=value||!model;
+    regenerate.disabled=value||!model||(!projectMode && !evidence.length);
   }
   async function run(fn,done=null) {
     if(busy||signal.aborted)return;
@@ -64,57 +149,77 @@ export function mount(container,{host,signal},panelSession=null) {
     const b=el('button',title,parent); b.type='button';
     b.onclick=()=>void run(fn,done); return b;
   }
-  function source(row,parent) {
-    const d=el('details',null,parent);
-    const title=row.text ?? row.subject ?? row.tool ?? (row.kind==='github-pr'?row.repository+' #'+row.number:row.kind);
-    el('summary',(row.actor?.id?row.actor.id+' · ':'')+row.kind+' · '+title.slice(0,100),d);
-    if(row.kind==='external') {
-      const link=el('a','Open GitHub receipt',d);
-      link.href=row.url; link.target='_blank'; link.rel='noopener noreferrer';
-    }
-    el('pre',JSON.stringify(row,null,2),d);
-  }
   async function refresh() {
     const info=await request('overview',panelSession===null?{}:{session:panelSession});
     if(signal.aborted)return;
     model=info.modelReview;
-    note.textContent=model?'Uses captured evidence and the Gateway’s configured model. Findings are not credit scores.':'Model summaries are off. Captured evidence is still available below.';
-    const wanted=select.value;
-    select.replaceChildren();
-    for(const key of info.sessions)el('option',key,select).value=key;
-    if(info.sessions.includes(wanted))select.value=wanted;
-    if(active!==select.value){summaries.replaceChildren();repo.value='';number.value='';}
-    active=select.value; main.hidden=!active;
-    if(!active){status.textContent=panelSession===null?'No sessions are opted in.':'This session is not opted in.';return;}
+    project=info.project ?? null;
+    scopeButton.hidden=!project;
+    if(!project)projectMode=false;
+    updateScope();
+    if(!model){findings=null;summaries.replaceChildren();note.textContent='Model review is off.';}
+    const next=panelSession===null
+      ? (info.sessions.length===1 ? info.sessions[0] : '')
+      : (info.sessions.includes(panelSession) ? panelSession : '');
+    const changed=active!==next;
+    if(changed){findings=null;summaries.replaceChildren();repo.value='';number.value='';}
+    active=next; main.hidden=!active;
+    if(!active){
+      status.textContent=panelSession!==null?'This session is not opted in.':
+        info.sessions.length?'Open the Contributions panel in the session you want to review.':'No sessions are opted in.';
+      return;
+    }
+    if(projectMode){if(model && findings===null)await showFindings();else renderChart();return;}
     const result=await request('inspect',{session:active});
     if(signal.aborted)return;
     evidence=result.evidence;
-    sources.replaceChildren();
-    el('h2','Captured evidence · '+evidence.length,sources);
-    for(const row of evidence)source(row,sources);
+    if(model && !evidence.length){findings=[];summaries.replaceChildren();note.textContent='No captured evidence yet.';}
+    renderChart();
+    if(model && evidence.length && (changed || findings===null))await showFindings();
   }
-  const ask=button('Summarize evidence',async()=>{
-    const result=await request('summarize',{session:active,question:question.value});
-    if(signal.aborted)return;
+  async function showFindings() {
     summaries.replaceChildren();
-    el('h3','Model findings',summaries);
-    el('p','Evidence considered: '+result.coverage.included+' of '+result.coverage.total+'.',summaries);
-    if(!result.findings.length)el('p','No supported findings for this question.',summaries);
-    const byId=new Map(evidence.map(e=>[e.id,e]));
-    for(const finding of result.findings){
-      const card=el('article',null,summaries);
-      el('p',finding.text,card);
-      for(const id of finding.evidenceIds) {
-        if(byId.has(id)) source(byId.get(id),card);
-        else el('p','Source not loaded. Refresh captured evidence.',card);
+    findings=null; renderChart();
+    note.textContent='Reviewing captured evidence…';
+    try {
+      const result=projectMode ? await request('aggregate',{session:active,project:true}) : await request('summarize',{session:active});
+      if(signal.aborted)return;
+      if(projectMode){evidence=result.evidence;scopeStatus.textContent=result.projectId+' · '+result.sessionCount+' opted-in session(s)';}
+      findings=result.findings; renderChart();
+      note.textContent='Evidence considered: '+result.coverage.included+' of '+result.coverage.total+'.';
+      if(!result.findings.length)el('p','No supported findings in this evidence.',summaries);
+      const byId=new Map(evidence.map(e=>[e.id,e]));
+      const {credited,unassigned}=groupFindings(result.findings,evidence);
+      if(unassigned.length)credited.push({label:'Unassigned',findings:unassigned});
+      for(const group of credited){
+        const card=el('article',null,summaries);
+        el('h3',group.label+':',card);
+        const list=el('ul',null,card);
+        for(const finding of group.findings){
+          const item=el('li',null,list);
+          for(const part of finding.parts ?? [{text:finding.text}]){
+            const target=finding.evidenceIds.includes(part.evidenceId)
+              ? citationTarget(byId.get(part.evidenceId),active,window.location.pathname) : null;
+            if(!target){item.append(document.createTextNode(part.text));continue;}
+            const link=el('a',part.text,item);
+            link.href=target.href; link.title=target.label; link.target='_blank'; link.rel='noopener noreferrer';
+          }
+        }
       }
+    } catch(e) {
+      if(!signal.aborted)note.textContent=e instanceof Error?e.message:String(e);
     }
-  },main);
-  main.insertBefore(ask,summaries);
+  }
+  function updateScope(){
+    scopeButton.textContent=projectMode?'Switch to this session':'Switch to project';
+    scopeStatus.hidden=!projectMode;
+    scopeStatus.textContent=projectMode && project ? project.id+' · '+project.sessionCount+' opted-in session(s)' : '';
+    receipts.hidden=projectMode;
+  }
+  scopeButton.onclick=()=>void run(async()=>{projectMode=!projectMode;findings=null;evidence=[];summaries.replaceChildren();updateScope();renderChart();await refresh();});
+  const regenerate=button('Refresh findings',async()=>{findings=null;await refresh();},findingsHeading);
   button('Sync Git commits',async()=>{await request('sync',{session:active});await refresh();},receipts,'Git evidence synced.');
   button('Reconcile PR',async()=>{await request('reconcile',{session:active,repo:repo.value.trim(),number:number.value.trim()});await refresh();},receipts,'PR evidence updated.');
-  button('Refresh evidence',refresh,main);
-  select.onchange=()=>void run(refresh,undefined);
   container.append(root);
   void run(refresh);
   return {dispose:()=>root.remove()};

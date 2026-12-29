@@ -33,16 +33,29 @@ may be incomplete.
 ## Control UI
 
 Open **Contributions** from the session panel picker as a Gateway administrator.
-The panel follows the open session. **Pages → Contributions** lets you select
-another opted-in session.
+The panel follows the open session. **Pages → Contributions** opens the sole
+opted-in session when there is only one. If there are several, use the panel
+from the session you want to review.
 
-**Ask this session** accepts a question or generates a general summary. It
-selects up to 60 records using keyword relevance and recency, then the model
-selects and summarizes evidence by meaning within that batch. There is no
-embedding index or full-history search. Each finding cites captured sources;
-the UI shows how much evidence was included. Source links are validated, but
-the model can still misinterpret a source. There are no approval queues,
-contribution percentages, or credit decisions.
+If the active session belongs to an OpenClaw project, **Switch to project**
+rolls up only the project’s opted-in sessions. This uses current project
+membership; it does not read non-opted-in or historical transcript content.
+The model reviews a bounded evidence batch, and citations return to the
+source session. Operators can also run `openclaw contributions project SESSION`
+or `openclaw contributions aggregate SESSION [SESSION...]` with model review enabled.
+
+**Model findings** load when an opted-in session is opened and model review
+is enabled. Use **Refresh findings** to run another review. Findings are grouped into bulleted lists under each credited participant,
+with inline citations and the panel shows how much evidence was considered (up
+to 60 records). Message receipts can link back to the session transcript;
+the capture hook does not provide the exact Gateway transcript entry ID.
+
+**Share of attributed contributions** counts distinct findings attributed to
+humans. Work performed by an agent counts toward the human whose cited message
+requested it. Tool calls do not count separately; findings without a supported
+single human attribution stay visible but out of the pie. Percentages count
+findings in the reviewed evidence, not effort. The standalone evidence list is
+hidden; source links are placed on the phrases they support.
 
 Enable model summaries only when participants and applicable policy allow
 sending a bounded evidence batch to the Gateway's configured model. Keep

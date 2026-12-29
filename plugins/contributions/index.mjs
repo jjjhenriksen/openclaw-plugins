@@ -70,11 +70,59 @@ export default definePluginEntry({
       const rows=await withLedger(db=>db.evidence(session));
       return {evidence:[...rows,...await externalEvidence(config.evidenceFeeds,rows)]};
     }
+    async function projectMembership(anchor) {
+      const {loadCombinedSessionStoreForGatewayAsync}=await import('openclaw/plugin-sdk/session-transcript-hit');
+      const {store}=await loadCombinedSessionStoreForGatewayAsync(api.config);
+      const projectId=store[anchor]?.projectId;
+      if(!projectId)return null;
+      return {projectId,sessions:[...bindings.keys()].filter(key=>store[key]?.projectId===projectId)};
+    }
+    async function aggregate({session,sessions,project},assertCurrent=()=>{}) {
+      if (!config.allowModelReview) throw Error('Model summaries are disabled in plugin settings.');
+      const complete=api.runtime.llm?.complete;
+      if (!complete) throw Error('No model completion runtime available.');
+      if(project!==undefined && project!==true)throw Error('Invalid project scope.');
+      if(project && sessions!==undefined)throw Error('Choose a project or explicit sessions, not both.');
+      let projectId=null;
+      if(project){
+        binding(session);
+        const membership=await projectMembership(session);
+        if(!membership)throw Error('No OpenClaw project is attached to this session.');
+        ({projectId,sessions}=membership);
+      }
+      if(!Array.isArray(sessions)||!sessions.length||sessions.some(key=>typeof key!=='string'))
+        throw Error('Select one or more opted-in sessions.');
+      sessions=[...new Set(sessions)];
+      for(const key of sessions)binding(key);
+      assertCurrent();
+      const rows=await withLedger(db=>sessions.map(key=>db.evidence(key).map(row=>({...row,session:key,id:JSON.stringify([key,row.id])}))));
+      // Round-robin across sessions, preserving the relative order within each session.
+      const evidence=[];
+      const max=rows.reduce((n,r)=>Math.max(n,r.length),0);
+      for(let depth=max;depth>0;depth--)for(const r of rows){
+        const row=r[r.length-depth];
+        if(row)evidence.push(row);
+      }
+      const result=await summarizeEvidence(evidence,undefined,input=>complete(input),assertCurrent);
+      if(project){
+        const current=await projectMembership(session);
+        if(current?.projectId!==projectId || JSON.stringify(current.sessions)!==JSON.stringify(sessions))
+          throw Error('Project membership changed during review. Refresh and try again.');
+      }
+      assertCurrent();
+      const cited=new Set(result.findings.flatMap(f=>f.evidenceIds));
+      return {...result,projectId,sessionCount:sessions.length,evidence:evidence.filter(row=>cited.has(row.id)).map(
+        ({id,kind,session,repository,number,actor})=>({id,kind,session,repository,number,actor}))};
+    }
     const operations = {
       overview: async ({session})=>{
         const sessions=session===undefined?[...bindings.keys()]:bindings.has(session)?[session]:[];
-        return {sessions,modelReview:config.allowModelReview===true};
+        const anchor=session ?? (sessions.length===1?sessions[0]:null);
+        const project=anchor && bindings.has(anchor) ? await projectMembership(anchor).catch(()=>null) : null;
+        return {sessions,modelReview:config.allowModelReview===true,
+          ...(project?{project:{id:project.projectId,sessionCount:project.sessions.length}}:{})};
       },
+      aggregate,
       inspect: ({session})=>inspect(session),
       summarize: async ({session,question},assertCurrent)=>{
         if (config.allowModelReview!==true) throw Error('Model summaries are disabled in plugin settings.');
@@ -97,7 +145,7 @@ export default definePluginEntry({
         const input=params ?? {};
         const assertCurrent=()=>{signal?.throwIfAborted();assertHandlerCurrent?.();};
         assertCurrent();
-        if (action!=='overview') {
+        if (action!=='overview' && action!=='aggregate') {
           if (typeof input.session!=='string') throw Error('Select an opted-in session.');
           binding(input.session);
         }
@@ -118,6 +166,10 @@ export default definePluginEntry({
         .action(async session=>print(await sync(session)));
       root.command('reconcile <session> <owner/repo> <pr-number>')
         .action(async (session,repo,number)=>print(await reconcile(session,repo,number)));
+      root.command('aggregate <sessions...>').description('Review evidence across explicit opted-in sessions')
+        .action(async sessions=>print(await aggregate({sessions})));
+      root.command('project <session>').description('Review opted-in sessions in the anchor session’s OpenClaw project')
+        .action(async session=>print(await aggregate({session,project:true})));
       root.command('inspect <session>').description('Show captured evidence')
         .action(async session=>{binding(session); print(await operations.inspect({session}));});
     },{descriptors:[{name,description,hasSubcommands:true}]});

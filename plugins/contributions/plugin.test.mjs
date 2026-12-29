@@ -7,13 +7,19 @@ import { tmpdir } from 'node:os';
 import { openLedger } from './ledger.mjs';
 
 test('entry scopes summary to opted-in session and validates citations',async t=>{
+  const store={task:{projectId:'project-a'},peer:{projectId:'project-a'},
+    outside:{projectId:'project-b'},unapproved:{projectId:'project-a'}};
+  const mockedStore='data:text/javascript,'+encodeURIComponent(
+    'export async function loadCombinedSessionStoreForGatewayAsync(){return {store:'+JSON.stringify(store)+'}}');
   const resolver=registerHooks({resolve(specifier,context,next){
+    if(specifier==='openclaw/plugin-sdk/session-transcript-hit')return {url:mockedStore,shortCircuit:true};
     return specifier==='openclaw/plugin-sdk/plugin-entry'
       ? {url:'data:text/javascript,export const definePluginEntry = x => x',shortCircuit:true}
       : next(specifier,context);
   }});
   let entry;
-  try { ({default:entry}=await import('./index.mjs')); } finally { resolver.deregister(); }
+  t.after(()=>resolver.deregister());
+  ({default:entry}=await import('./index.mjs'));
   const dir=mkdtempSync(join(tmpdir(),'contributions-plugin-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const database=join(dir,'ledger.sqlite'), handlers={}, commands={}, methods={};
@@ -24,7 +30,7 @@ test('entry scopes summary to opted-in session and validates citations',async t=
   }};
   let modelCalls=0;
   entry.register({
-    pluginConfig:{database,allowModelReview:true,bindings:[{sessionKey:'task'}]},
+    pluginConfig:{database,allowModelReview:true,bindings:['task','peer','outside'].map(sessionKey=>({sessionKey}))},
     registerGatewayMethod:(key,run,opts)=>{
       assert.equal(opts.scope,'operator.admin'); methods[key]=run;
     },
@@ -33,7 +39,11 @@ test('entry scopes summary to opted-in session and validates citations',async t=
     logger:{warn:()=>assert.fail('Unexpected capture error')},
     runtime:{llm:{async complete(request){
       modelCalls++;
-      const [row]=JSON.parse(request.messages[0].content).sources;
+      const sources=JSON.parse(request.messages[0].content).sources;
+      if(sources.some(row=>row.session)){
+        return {text:JSON.stringify(sources.map(row=>({text:row.text,refs:[row.ref],humanRef:row.ref})))};
+      }
+      const [row]=sources;
       assert.equal(row.actor.id,'alice');
       return {text:JSON.stringify([{text:'Alice proposed a new layout.',refs:[row.ref]}])};
     }}}
@@ -43,7 +53,7 @@ test('entry scopes summary to opted-in session and validates citations',async t=
   await handlers.message_received(msg,{sessionKey:'task'});
   await handlers.message_received(msg,{sessionKey:'task'});
   const call=(action,params)=>methods['contributions.'+action]({params});
-  assert.deepEqual((await call('overview')).sessions,['task']);
+  assert.deepEqual((await call('overview')).sessions,['task','peer','outside']);
   assert.deepEqual((await call('overview',{session:'unapproved'})).sessions,[]);
   await assert.rejects(call('summarize',{session:'unapproved'}),/not opted in/);
   assert.equal(modelCalls,0);
@@ -51,6 +61,21 @@ test('entry scopes summary to opted-in session and validates citations',async t=
   assert.equal(result.findings[0].text,'Alice proposed a new layout.');
   assert.equal(result.coverage.total,1);
   assert.equal(modelCalls,1);
+  for(const key of ['peer','outside','unapproved']){
+    await handlers.message_received({...msg,messageId:key,content:'Source from '+key},{sessionKey:key});
+  }
+  assert.deepEqual((await call('overview',{session:'task'})).project,{id:'project-a',sessionCount:2});
+  const project=await call('aggregate',{session:'task',project:true});
+  assert.equal(project.projectId,'project-a');
+  assert.equal(project.sessionCount,2);
+  assert.equal(project.coverage.total,2);
+  assert.deepEqual(project.evidence.map(row=>row.session),['task','peer']);
+  assert.ok(project.findings[1].humanEvidenceId===project.evidence[1].id);
+  const rollup=await call('aggregate',{sessions:['task','outside','task']});
+  assert.deepEqual(rollup.evidence.map(row=>row.session),['task','outside']);
+  await assert.rejects(call('aggregate',{sessions:['task','unapproved']}),/not opted in/);
+  await assert.rejects(call('aggregate',{session:'task',project:true,sessions:['outside']}),/not both/);
+
   assert.equal(methods['contributions.decide'],undefined);
   const db=openLedger(database);
   try {
