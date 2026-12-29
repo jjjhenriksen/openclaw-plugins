@@ -76,7 +76,7 @@ export function citationTarget(row, session, pathname) {
 export function mount(container,{host,signal},panelSession=null) {
   const root=document.createElement('section');
   root.className='contributions-page';
-  let evidence=[], findings=null, active='', model=false, busy=false, projectMode=false, project=null;
+  let evidence=[], findings=null, active='', model=false, busy=false, projectMode=false, project=null, gitBound=false;
   const el=(tag,text,parent=root)=>{
     const n=document.createElement(tag);
     if(text) n.textContent=text;
@@ -154,6 +154,7 @@ export function mount(container,{host,signal},panelSession=null) {
     if(signal.aborted)return;
     model=info.modelReview;
     project=info.project ?? null;
+    gitBound=info.gitBound===true;
     scopeButton.hidden=!project;
     if(!project)projectMode=false;
     updateScope();
@@ -165,8 +166,8 @@ export function mount(container,{host,signal},panelSession=null) {
     if(changed){findings=null;summaries.replaceChildren();repo.value='';number.value='';}
     active=next; main.hidden=!active;
     if(!active){
-      status.textContent=panelSession!==null?'This session is not opted in.':
-        info.sessions.length?'Open the Contributions panel in the session you want to review.':'No sessions are opted in.';
+      status.textContent=panelSession!==null?'Capture is not enabled for this session.':
+        info.sessions.length?'Open the Contributions panel in the session you want to review.':'No captured sessions are available.';
       return;
     }
     if(projectMode){if(model && findings===null)await showFindings();else renderChart();return;}
@@ -184,7 +185,7 @@ export function mount(container,{host,signal},panelSession=null) {
     try {
       const result=projectMode ? await request('aggregate',{session:active,project:true}) : await request('summarize',{session:active});
       if(signal.aborted)return;
-      if(projectMode){evidence=result.evidence;scopeStatus.textContent=result.projectId+' · '+result.sessionCount+' opted-in session(s)';}
+      if(projectMode){evidence=result.evidence;scopeStatus.textContent=result.projectId+' · '+result.sessionCount+' session(s) in scope';}
       findings=result.findings; renderChart();
       note.textContent='Evidence considered: '+result.coverage.included+' of '+result.coverage.total+'.';
       if(!result.findings.length)el('p','No supported findings in this evidence.',summaries);
@@ -213,8 +214,8 @@ export function mount(container,{host,signal},panelSession=null) {
   function updateScope(){
     scopeButton.textContent=projectMode?'Switch to this session':'Switch to project';
     scopeStatus.hidden=!projectMode;
-    scopeStatus.textContent=projectMode && project ? project.id+' · '+project.sessionCount+' opted-in session(s)' : '';
-    receipts.hidden=projectMode;
+    scopeStatus.textContent=projectMode && project ? project.id+' · '+project.sessionCount+' session(s) in scope' : '';
+    receipts.hidden=projectMode || !gitBound;
   }
   scopeButton.onclick=()=>void run(async()=>{projectMode=!projectMode;findings=null;evidence=[];summaries.replaceChildren();updateScope();renderChart();await refresh();});
   const regenerate=button('Refresh findings',async()=>{findings=null;await refresh();},findingsHeading);

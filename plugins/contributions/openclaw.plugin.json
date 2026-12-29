@@ -54,6 +54,11 @@
           "type": "string",
           "minLength": 1
         }
+      },
+      "captureAllSessions": {
+        "type": "boolean",
+        "default": false,
+        "description": "Capture new activity on this Gateway without per-session bindings; incognito sessions are excluded."
       }
     }
   },

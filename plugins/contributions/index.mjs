@@ -1,6 +1,7 @@
 import { externalEvidence } from './external-evidence.mjs';
 import { reconcilePullRequest } from './github.mjs';
 import { summarizeEvidence } from './summary.mjs';
+import { isIncognitoSessionKey } from 'openclaw/plugin-sdk/session-key-runtime';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { commits, messageEvidence, openLedger } from './ledger.mjs';
 
@@ -13,6 +14,14 @@ export default definePluginEntry({
   register(api) {
     const config = api.pluginConfig ?? {};
     const bindings = new Map();
+    const autoCapture=config.captureAllSessions===true;
+    const allowedKey=key=>typeof key==='string' && !!key.trim() && !isIncognitoSessionKey(key);
+    const captureEnabled=key=>allowedKey(key) && (autoCapture || bindings.has(key));
+    function requireCapture(key){
+      if(!captureEnabled(key))throw Error('Session is not opted in.');
+    }
+    if(autoCapture && !config.database)throw Error('Gateway-wide Contributions capture requires a private database path.');
+
     for (const b of config.bindings ?? []) {
       if (bindings.has(b.sessionKey)) throw Error('Duplicate contribution session binding.');
       bindings.set(b.sessionKey,b);
@@ -22,11 +31,12 @@ export default definePluginEntry({
       try { return await fn(ledger); } finally { ledger.close(); }
     }
     function binding(session) {
-      if (!bindings.has(session)) throw Error('Session is not opted in.');
+      requireCapture(session);
+      if (!bindings.has(session)) throw Error('No Git worktree binding for this session.');
       return bindings.get(session);
     }
     async function capture(session,rows) {
-      if (!config.database || !bindings.has(session) || !rows.length) return;
+      if (!config.database || !captureEnabled(session) || !rows.length) return;
       await withLedger(db=>{ for (const item of rows) db.put(session,item.id,item); });
     }
     async function sync(session) {
@@ -40,19 +50,19 @@ export default definePluginEntry({
     }
     api.on('message_received', (event,ctx)=>observe(async ()=>{
       const session = ctx.sessionKey ?? event.sessionKey;
-      if (!config.database || !bindings.has(session)) return;
+      if (!config.database || !captureEnabled(session)) return;
       const item = messageEvidence(event,ctx);
       if (item) await capture(session,[item]);
     }));
     api.on('after_tool_call',(event,ctx)=>observe(async ()=>{
       const session = ctx.sessionKey;
-      if (!config.database || !bindings.has(session) || !ctx.runId || !event.toolCallId) return;
+      if (!config.database || !captureEnabled(session) || !ctx.runId || !event.toolCallId) return;
       await capture(session,[{id:'tool:'+JSON.stringify([ctx.runId,event.toolCallId]),kind:'tool',
         runId:ctx.runId,actor:{kind:'agent',id:ctx.agentId ?? 'unknown'},tool:event.toolName,
         status:event.error ? 'error' : 'returned'}]);
     }));
     api.on('agent_end',(event,ctx)=>observe(async ()=>{
-      if (!config.database || !bindings.has(ctx.sessionKey) || !event.success) return;
+      if (!config.database || !captureEnabled(ctx.sessionKey) || !bindings.has(ctx.sessionKey) || !event.success) return;
       await sync(ctx.sessionKey);
     }));
     async function reconcile(session, repo, number, assertCurrent = ()=>{}) {
@@ -75,7 +85,8 @@ export default definePluginEntry({
       const {store}=await loadCombinedSessionStoreForGatewayAsync(api.config);
       const projectId=store[anchor]?.projectId;
       if(!projectId)return null;
-      return {projectId,sessions:[...bindings.keys()].filter(key=>store[key]?.projectId===projectId)};
+      const candidates=autoCapture ? Object.keys(store).sort() : [...bindings.keys()];
+      return {projectId,sessions:candidates.filter(key=>captureEnabled(key)&&store[key]?.projectId===projectId)};
     }
     async function aggregate({session,sessions,project},assertCurrent=()=>{}) {
       if (!config.allowModelReview) throw Error('Model summaries are disabled in plugin settings.');
@@ -85,7 +96,7 @@ export default definePluginEntry({
       if(project && sessions!==undefined)throw Error('Choose a project or explicit sessions, not both.');
       let projectId=null;
       if(project){
-        binding(session);
+        requireCapture(session);
         const membership=await projectMembership(session);
         if(!membership)throw Error('No OpenClaw project is attached to this session.');
         ({projectId,sessions}=membership);
@@ -93,7 +104,7 @@ export default definePluginEntry({
       if(!Array.isArray(sessions)||!sessions.length||sessions.some(key=>typeof key!=='string'))
         throw Error('Select one or more opted-in sessions.');
       sessions=[...new Set(sessions)];
-      for(const key of sessions)binding(key);
+      for(const key of sessions)requireCapture(key);
       assertCurrent();
       const rows=await withLedger(db=>sessions.map(key=>db.evidence(key).map(row=>({...row,session:key,id:JSON.stringify([key,row.id])}))));
       // Round-robin across sessions, preserving the relative order within each session.
@@ -116,10 +127,13 @@ export default definePluginEntry({
     }
     const operations = {
       overview: async ({session})=>{
-        const sessions=session===undefined?[...bindings.keys()]:bindings.has(session)?[session]:[];
+        const sessions=session===undefined ?
+          (autoCapture?await withLedger(db=>db.sessions().filter(allowedKey)):[...bindings.keys()].filter(allowedKey))
+          : captureEnabled(session)?[session]:[];
         const anchor=session ?? (sessions.length===1?sessions[0]:null);
-        const project=anchor && bindings.has(anchor) ? await projectMembership(anchor).catch(()=>null) : null;
+        const project=anchor && captureEnabled(anchor) ? await projectMembership(anchor).catch(()=>null) : null;
         return {sessions,modelReview:config.allowModelReview===true,
+          ...(anchor?{gitBound:bindings.has(anchor)}:{}),
           ...(project?{project:{id:project.projectId,sessionCount:project.sessions.length}}:{})};
       },
       aggregate,
@@ -147,7 +161,7 @@ export default definePluginEntry({
         assertCurrent();
         if (action!=='overview' && action!=='aggregate') {
           if (typeof input.session!=='string') throw Error('Select an opted-in session.');
-          binding(input.session);
+          requireCapture(input.session);
         }
         if (action==='reconcile' && (typeof input.repo!=='string' || !['string','number'].includes(typeof input.number)))
           throw Error('Repository and PR number are required.');
@@ -166,12 +180,12 @@ export default definePluginEntry({
         .action(async session=>print(await sync(session)));
       root.command('reconcile <session> <owner/repo> <pr-number>')
         .action(async (session,repo,number)=>print(await reconcile(session,repo,number)));
-      root.command('aggregate <sessions...>').description('Review evidence across explicit opted-in sessions')
+      root.command('aggregate <sessions...>').description('Review evidence across explicitly selected captured sessions')
         .action(async sessions=>print(await aggregate({sessions})));
-      root.command('project <session>').description('Review opted-in sessions in the anchor session’s OpenClaw project')
+      root.command('project <session>').description('Review captured activity in the anchor session’s OpenClaw project')
         .action(async session=>print(await aggregate({session,project:true})));
       root.command('inspect <session>').description('Show captured evidence')
-        .action(async session=>{binding(session); print(await operations.inspect({session}));});
+        .action(async session=>{requireCapture(session); print(await operations.inspect({session}));});
     },{descriptors:[{name,description,hasSubcommands:true}]});
   }
 });

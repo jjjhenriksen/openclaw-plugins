@@ -26,6 +26,7 @@ export function openLedger(path) {
       db.prepare('INSERT INTO evidence VALUES (?,?,?) ON CONFLICT(session,id) DO UPDATE SET body=excluded.body')
         .run(session,row.id,JSON.stringify(row));
     },
+    sessions: () => db.prepare('SELECT DISTINCT session FROM evidence ORDER BY session').all().map(r=>r.session),
     evidence: session => db.prepare('SELECT body FROM evidence WHERE session=? ORDER BY rowid').all(session).map(parse),
 
   };

@@ -12,6 +12,7 @@ test('entry scopes summary to opted-in session and validates citations',async t=
   const mockedStore='data:text/javascript,'+encodeURIComponent(
     'export async function loadCombinedSessionStoreForGatewayAsync(){return {store:'+JSON.stringify(store)+'}}');
   const resolver=registerHooks({resolve(specifier,context,next){
+    if(specifier==='openclaw/plugin-sdk/session-key-runtime')return {url:'data:text/javascript,export const isIncognitoSessionKey = key => key.includes("incognito")',shortCircuit:true};
     if(specifier==='openclaw/plugin-sdk/session-transcript-hit')return {url:mockedStore,shortCircuit:true};
     return specifier==='openclaw/plugin-sdk/plugin-entry'
       ? {url:'data:text/javascript,export const definePluginEntry = x => x',shortCircuit:true}
@@ -77,6 +78,23 @@ test('entry scopes summary to opted-in session and validates citations',async t=
   await assert.rejects(call('aggregate',{session:'task',project:true,sessions:['outside']}),/not both/);
 
   assert.equal(methods['contributions.decide'],undefined);
+  const autoHandlers={}, autoMethods={}, autoDb=join(dir,'auto.sqlite');
+  entry.register({
+    pluginConfig:{database:autoDb,captureAllSessions:true},
+    registerGatewayMethod:(key,run)=>{autoMethods[key]=run;},
+    on:(key,fn)=>{autoHandlers[key]=fn;}, registerCli:()=>{},
+    logger:{warn:()=>assert.fail('Unexpected auto capture error')},
+  });
+  const auto=(action,params)=>autoMethods['contributions.'+action]({params});
+  await autoHandlers.message_received({...msg,messageId:'auto'},{sessionKey:'peer'});
+  await autoHandlers.after_tool_call({toolCallId:'tool-1',toolName:'test'},{sessionKey:'peer',runId:'run-1'});
+  await autoHandlers.message_received({...msg,messageId:'private'},{sessionKey:'agent:main:incognito:123'});
+  assert.equal((await auto('inspect',{session:'peer'})).evidence.length,2);
+  assert.deepEqual((await auto('overview')).sessions,['peer']);
+  assert.equal((await auto('overview',{session:'peer'})).gitBound,false);
+  assert.equal((await auto('overview',{session:'peer'})).project.sessionCount,3);
+  await assert.rejects(auto('inspect',{session:'agent:main:incognito:123'}),/not opted in/);
+  await assert.rejects(auto('aggregate',{sessions:['peer']}),/disabled/);
   const db=openLedger(database);
   try {
     assert.equal(db.evidence('unapproved').length,0);

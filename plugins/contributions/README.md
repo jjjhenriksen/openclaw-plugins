@@ -5,8 +5,9 @@ local Git branch supplies commit evidence, not an identity or an effort score.
 
 ## Setup
 
-Use an isolated Gateway first. Obtain participant consent before collecting
-session excerpts. Use a dedicated private directory and database per team.
+Use an isolated Gateway first. Notify participants and obtain consent where required before collecting
+session excerpts. Use a dedicated private directory and database per team or
+trusted Gateway.
 For an operator-approved installation, link this package with
 `openclaw plugins install --link /absolute/path/to/contributions`.
 Merge these fields into the plugin entry's config (illustrative values):
@@ -24,6 +25,14 @@ Merge these fields into the plugin entry's config (illustrative values):
 }
 ```
 
+Set `captureAllSessions: true` to capture new inbound messages and tool-call
+metadata automatically across this Gateway, without session bindings. It
+excludes incognito sessions and does not import earlier conversation history.
+Leave the setting off to capture only explicitly bound sessions. Model review
+is a separate, off-by-default setting; enable it only when the captured content
+may be sent to the Gateway's configured model. Git and PR operations still
+require a worktree binding.
+
 Use the actual worktree and initial base commit for each session. Capture starts
 at opt-in; it does not backfill transcripts. Sync before worktree cleanup or
 squash/rebase. Local capture is independent of GitHub reconciliation. Git author
@@ -34,17 +43,17 @@ may be incomplete.
 
 Open **Contributions** from the session panel picker as a Gateway administrator.
 The panel follows the open session. **Pages → Contributions** opens the sole
-opted-in session when there is only one. If there are several, use the panel
+captured session when there is only one. If there are several, use the panel
 from the session you want to review.
 
 If the active session belongs to an OpenClaw project, **Switch to project**
-rolls up only the project’s opted-in sessions. This uses current project
-membership; it does not read non-opted-in or historical transcript content.
+rolls up the project’s sessions in capture scope. This uses current project
+membership; it does not read sessions outside capture scope or historical transcript content.
 The model reviews a bounded evidence batch, and citations return to the
 source session. Operators can also run `openclaw contributions project SESSION`
 or `openclaw contributions aggregate SESSION [SESSION...]` with model review enabled.
 
-**Model findings** load when an opted-in session is opened and model review
+**Model findings** load when a session in capture scope is opened and model review
 is enabled. Use **Refresh findings** to run another review. Findings are grouped into bulleted lists under each credited participant,
 with inline citations and the panel shows how much evidence was considered (up
 to 60 records). Message receipts can link back to the session transcript;
